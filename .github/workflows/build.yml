@@ -13,6 +13,8 @@ jobs:
           cp -r /root/.config/godot "$HOME/.config/"
           mkdir -p build
           godot --headless --import || true
+          timeout 300 godot --headless --quit-after 120 2>&1 | tee run.log
+          if grep -E "SCRIPT ERROR|Parse Error" run.log; then exit 1; fi
           godot --headless --export-debug "Android" build/hide_seek.apk
           test -f build/hide_seek.apk
       - uses: actions/upload-artifact@v4
