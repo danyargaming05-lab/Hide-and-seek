@@ -4,10 +4,25 @@ extends Node3D
 const HALF := 60.0
 var rng := RandomNumberGenerator.new()
 var hills := FastNoiseLite.new()
-var obstacles: Array = [] # Vector3(x, z, radius)
+var obstacles: Array = [] # Vector4(x, z, radius, top)
+var walls: Array = [] # [Rect2, bottom, top]
+
+const WATER := -0.7
+const HOUSES := [Vector2(-18, -10), Vector2(-6, 22), Vector2(-32, 16)]
+const CAVE := Vector2(-28, -28)
+const BRIDGE_Z := 0.0
+
+func river_x(z: float) -> float:
+	return 22.0 + sin(z * 0.06) * 7.0
 
 func height(x: float, z: float) -> float:
-	return hills.get_noise_2d(x, z) * 4.0
+	var h := hills.get_noise_2d(x, z) * 4.0
+	var p := Vector2(x, z)
+	for site in [HOUSES[0], HOUSES[1], HOUSES[2], CAVE, Vector2.ZERO]:
+		h = lerpf(0.0, h, smoothstep(7.0, 13.0, p.distance_to(site)))
+	var d := absf(x - river_x(z))
+	h = lerpf(0.0, h, smoothstep(6.0, 14.0, d))
+	return h - 2.0 * (1.0 - smoothstep(2.5, 6.0, d))
 
 func build() -> void:
 	rng.seed = 20261228
@@ -21,36 +36,42 @@ func build() -> void:
 	_rocks(rock)
 	_logs(bark)
 	_grass()
-	_lights()
+	_river()
+	_bridge()
+	var wood := world_pbr(Color(0.25, 0.14, 0.07), Color(0.55, 0.36, 0.2), 0.02, 0.7, 4.0, Vector3(0.3, 1.6, 0.3))
+	var roof := world_pbr(Color(0.25, 0.07, 0.05), Color(0.5, 0.18, 0.1), 0.08, 0.8, 8.0, Vector3(0.5, 0.5, 0.5))
+	for i in HOUSES.size():
+		_house(HOUSES[i], wood, roof, i != 1)
+	_cave(world_pbr(Color(0.2, 0.2, 0.2), Color(0.5, 0.48, 0.44), 0.03, 0.85, 8.0, Vector3(0.35, 0.35, 0.35)))
 
 func _sky() -> void:
 	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = Color(0.03, 0.06, 0.16)
-	sm.sky_horizon_color = Color(0.45, 0.27, 0.22)
-	sm.ground_horizon_color = Color(0.18, 0.14, 0.14)
-	sm.ground_bottom_color = Color(0.02, 0.02, 0.02)
+	sm.sky_top_color = Color(0.16, 0.38, 0.78)
+	sm.sky_horizon_color = Color(0.62, 0.76, 0.92)
+	sm.ground_horizon_color = Color(0.45, 0.50, 0.42)
+	sm.ground_bottom_color = Color(0.12, 0.14, 0.08)
 	var sky := Sky.new()
 	sky.sky_material = sm
 	var e := Environment.new()
 	e.background_mode = Environment.BG_SKY
 	e.sky = sky
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	e.ambient_light_energy = 1.2
+	e.ambient_light_energy = 0.9
 	e.tonemap_mode = Environment.TONE_MAPPER_ACES
 	e.fog_enabled = true
-	e.fog_light_color = Color(0.20, 0.22, 0.30)
-	e.fog_density = 0.014
+	e.fog_light_color = Color(0.66, 0.76, 0.86)
+	e.fog_density = 0.006
 	e.fog_sky_affect = 0.3
 	e.glow_enabled = true
 	e.glow_intensity = 0.9
 	e.glow_bloom = 0.05
-	e.glow_hdr_threshold = 1.0
+	e.glow_hdr_threshold = 1.3
 	var we := WorldEnvironment.new()
 	we.environment = e
 	add_child(we)
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-28, 40, 0)
-	sun.light_color = Color(1.0, 0.72, 0.52)
+	sun.rotation_degrees = Vector3(-72, 35, 0)
+	sun.light_color = Color(1.0, 0.96, 0.88)
 	sun.light_energy = 1.3
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 45.0
@@ -193,9 +214,17 @@ func _tree_mesh(bark: Material, leaves: Material) -> ArrayMesh:
 	mesh.surface_set_material(1, leaves)
 	return mesh
 
+func _reserved(p: Vector2, margin: float) -> bool:
+	for site in [HOUSES[0], HOUSES[1], HOUSES[2], CAVE]:
+		if p.distance_to(site) < 7.0 + margin:
+			return true
+	if absf(p.y - BRIDGE_Z) < 2.0 + margin and absf(p.x - river_x(BRIDGE_Z)) < 10.0:
+		return true
+	return absf(p.x - river_x(p.y)) < 5.0 + margin
+
 func _spot(clear: float) -> Vector3:
 	var p := Vector2.ZERO
-	while p.length() < clear:
+	while p.length() < clear or _reserved(p, 1.0):
 		p = Vector2(rng.randf_range(-HALF, HALF), rng.randf_range(-HALF, HALF))
 	return Vector3(p.x, height(p.x, p.y), p.y)
 
@@ -221,7 +250,7 @@ func _trees(bark: Material) -> void:
 			var p := _spot(9.0)
 			var s := rng.randf_range(0.75, 1.25)
 			list.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), p - Vector3(0, 0.15, 0)))
-			obstacles.append(Vector3(p.x, p.z, 0.5 * s))
+			obstacles.append(Vector4(p.x, p.z, 0.5 * s, p.y + 20.0))
 		_multi(_tree_mesh(bark, leaves), list)
 
 func _rocks(mat: Material) -> void:
@@ -249,7 +278,7 @@ func _rocks(mat: Material) -> void:
 		var p := _spot(7.0)
 		var s := rng.randf_range(0.6, 2.0)
 		list.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * 0.8, s)), p))
-		obstacles.append(Vector3(p.x, p.z, s * 0.9))
+		obstacles.append(Vector4(p.x, p.z, s * 0.9, p.y + s * 0.8))
 	_multi(mesh, list)
 
 func _logs(bark: Material) -> void:
@@ -265,7 +294,7 @@ func _logs(bark: Material) -> void:
 		list.append(Transform3D(Basis(Vector3.UP, yaw), p + Vector3(0, 0.35, 0)))
 		for k in range(-2, 3):
 			var q := p + Basis(Vector3.UP, yaw) * Vector3(k * 1.3, 0, 0)
-			obstacles.append(Vector3(q.x, q.z, 0.55))
+			obstacles.append(Vector4(q.x, q.z, 0.55, p.y + 0.8))
 	_multi(mesh, list)
 
 func _grass() -> void:
@@ -319,7 +348,10 @@ void fragment() {
 				var x := rng.randf_range(-tile / 2, tile / 2)
 				var z := rng.randf_range(-tile / 2, tile / 2)
 				var s := rng.randf_range(0.7, 1.35)
-				var y := height(origin.x + x, origin.z + z)
+				var here := Vector2(origin.x + x, origin.z + z)
+				if _reserved(here, -0.3):
+					continue
+				var y := height(here.x, here.y)
 				list.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), Vector3(x, y, z)))
 			var node := _multi(mesh, list, 42.0)
 			node.position = origin
@@ -355,37 +387,238 @@ func _lamp(pos: Vector3, color: Color, size: float, reach: float) -> void:
 	l.omni_range = reach
 	add_child(l)
 
-func _lights() -> void:
-	_lamp(Vector3(0, height(0, 0) + 0.3, 0), Color(1.0, 0.45, 0.1), 0.35, 12.0)
-	for i in 6:
-		var a: float = TAU * i / 6.0
-		var p := Vector2(cos(a), sin(a)) * 28.0
-		_lamp(Vector3(p.x, height(p.x, p.y) + 1.6, p.y), Color(1.0, 0.7, 0.3), 0.14, 8.0)
-	for colour in [[Color(0.2, 0.9, 1.0), 0.09, 0.12, 0.3, 260], [Color(0.8, 1.0, 0.3), 0.03, 0.5, 2.4, 220]]:
-		var s := SphereMesh.new()
-		s.radius = colour[1]
-		s.height = colour[1] * 1.4
-		s.radial_segments = 6
-		s.rings = 3
-		s.material = glow(colour[0], 4.0)
-		var list: Array = []
-		for i in colour[4]:
-			var p := _spot(4.0)
-			list.append(Transform3D(Basis(), p + Vector3(0, rng.randf_range(colour[2], colour[3]), 0)))
-		_multi(s, list, 40.0)
+func world_pbr(dark: Color, light: Color, freq: float, rough: float, bump: float, scale: Vector3) -> StandardMaterial3D:
+	var m := pbr(dark, light, freq, rough, bump, scale)
+	m.uv1_triplanar = true
+	m.uv1_world_triplanar = true
+	return m
 
-# Keeps a player inside the map and out of trunks, rocks and logs.
-func collide(p: Vector2) -> Vector2:
-	for o in obstacles:
-		var d := p - Vector2(o.x, o.y)
-		var r: float = o.z + 0.35
-		if d.length_squared() < r * r:
-			p = Vector2(o.x, o.y) + d.normalized() * r
-	return p.clamp(Vector2(-HALF, -HALF), Vector2(HALF, HALF))
+func box(center: Vector3, size: Vector3, mat: Material, solid := true) -> MeshInstance3D:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = center
+	add_child(mi)
+	if solid:
+		walls.append([Rect2(center.x - size.x / 2, center.z - size.z / 2, size.x, size.z), center.y - size.y / 2, center.y + size.y / 2])
+	return mi
 
-func blocked(a: Vector2, b: Vector2) -> bool:
+func _house(at: Vector2, wood: Material, roof: Material, secret: bool) -> void:
+	var x := at.x
+	var z := at.y
+	var cloth := glow(Color(0.5, 0.12, 0.1), 0.0)
+	var linen := glow(Color(0.75, 0.72, 0.65), 0.0)
+	box(Vector3(x, 0.03, z), Vector3(8, 0.06, 6), wood, false)
+	# front wall with a doorway
+	box(Vector3(x - 2.4, 1.5, z + 3), Vector3(3.2, 3, 0.25), wood)
+	box(Vector3(x + 2.4, 1.5, z + 3), Vector3(3.2, 3, 0.25), wood)
+	box(Vector3(x, 2.65, z + 3), Vector3(1.6, 0.7, 0.25), wood)
+	# side walls with windows
+	for side in [-4.0, 4.0]:
+		box(Vector3(x + side, 0.55, z), Vector3(0.25, 1.1, 6), wood)
+		box(Vector3(x + side, 2.55, z), Vector3(0.25, 0.9, 6), wood)
+		box(Vector3(x + side, 1.6, z - 1.9), Vector3(0.25, 1.0, 2.2), wood)
+		box(Vector3(x + side, 1.6, z + 1.9), Vector3(0.25, 1.0, 2.2), wood)
+	if secret:
+		box(Vector3(x - 1.2, 1.5, z - 3), Vector3(5.6, 3, 0.25), wood)
+		box(Vector3(x + 3.55, 1.5, z - 3), Vector3(0.9, 3, 0.25), wood)
+		box(Vector3(x + 2.35, 2.75, z - 3), Vector3(1.5, 0.5, 0.25), wood)
+		# a bookshelf you can walk through hides the back room
+		box(Vector3(x + 2.35, 1.25, z - 2.95), Vector3(1.5, 2.5, 0.15), wood, false)
+		for row in 4:
+			for k in 6:
+				var book := glow(Color.from_hsv(rng.randf(), 0.6, 0.45), 0.0)
+				box(Vector3(x + 1.8 + k * 0.22, 0.45 + row * 0.55, z - 2.83), Vector3(0.14, 0.36, 0.1), book, false)
+		box(Vector3(x + 2.0, 1.5, z - 5.4), Vector3(4.2, 3, 0.25), wood)
+		box(Vector3(x, 1.5, z - 4.2), Vector3(0.25, 3, 2.4), wood)
+		box(Vector3(x + 4, 1.5, z - 4.2), Vector3(0.25, 3, 2.4), wood)
+		box(Vector3(x + 2, 3.05, z - 4.2), Vector3(4.2, 0.1, 2.6), wood)
+		_lamp(Vector3(x + 0.6, 0.25, z - 5.0), Color(0.4, 0.8, 1.0), 0.1, 4.0)
+	else:
+		box(Vector3(x, 1.5, z - 3), Vector3(8, 3, 0.25), wood)
+	box(Vector3(x, 3.05, z), Vector3(8.3, 0.1, 6.3), wood)
+	for side in [-1.0, 1.0]:
+		var slab := box(Vector3(x, 4.0, z + side * 1.65), Vector3(8.8, 0.15, 3.8), roof, false)
+		slab.rotation.x = side * 0.52
+	var prism := PrismMesh.new()
+	prism.size = Vector3(6, 1.8, 0.2)
+	for side in [-3.95, 3.95]:
+		var gable := MeshInstance3D.new()
+		gable.mesh = prism
+		gable.material_override = wood
+		gable.position = Vector3(x + side, 4.0, z)
+		gable.rotation.y = PI / 2
+		add_child(gable)
+	box(Vector3(x - 2.9, 0.3, z - 1.8), Vector3(1.8, 0.6, 2.0), cloth)
+	box(Vector3(x - 2.9, 0.68, z - 2.4), Vector3(1.4, 0.16, 0.6), linen, false)
+	box(Vector3(x + 1.0, 0.8, z + 0.3), Vector3(1.6, 0.1, 1.0), wood)
+	for lx in [-0.7, 0.7]:
+		box(Vector3(x + 1.0 + lx, 0.38, z + 0.3), Vector3(0.1, 0.76, 0.8), wood, false)
+	# wardrobe with a curtain to hide behind
+	box(Vector3(x - 3.4, 1.1, z + 0.6), Vector3(1.0, 2.2, 0.1), wood)
+	box(Vector3(x - 3.4, 1.1, z + 1.9), Vector3(1.0, 2.2, 0.1), wood)
+	box(Vector3(x - 2.9, 1.1, z + 1.25), Vector3(0.05, 2.1, 1.2), cloth, false)
+	box(Vector3(x + 5.0, 0.45, z + 1.0), Vector3(0.9, 0.9, 0.9), wood)
+	box(Vector3(x + 5.0, 0.3, z + 2.0), Vector3(0.6, 0.6, 0.6), wood)
+	_lamp(Vector3(x, 2.8, z), Color(1.0, 0.75, 0.4), 0.14, 7.0)
+
+func _cave(rock: Material) -> void:
+	var x := CAVE.x
+	var z := CAVE.y
+	box(Vector3(x, 1.4, z - 3), Vector3(7, 2.8, 1.0), rock)
+	box(Vector3(x - 3, 1.4, z), Vector3(1.0, 2.8, 5), rock)
+	box(Vector3(x + 3, 1.4, z), Vector3(1.0, 2.8, 5), rock)
+	box(Vector3(x - 2.1, 1.4, z + 3), Vector3(2.8, 2.8, 1.0), rock)
+	box(Vector3(x + 2.1, 1.4, z + 3), Vector3(2.8, 2.8, 1.0), rock)
+	box(Vector3(x, 3.0, z), Vector3(7, 0.5, 7), rock)
+	var sphere := SphereMesh.new()
+	sphere.radial_segments = 9
+	sphere.rings = 5
+	sphere.radius = 1.0
+	sphere.height = 2.0
+	var stones: Array = []
+	for i in 40:
+		var a := rng.randf() * TAU
+		var p := Vector3(x + cos(a) * 3.6, rng.randf_range(0.2, 3.2), z + sin(a) * 3.6)
+		if p.z > z + 2.0 and absf(p.x - x) < 1.6:
+			p.y = 3.4
+		var s := rng.randf_range(0.5, 1.1)
+		stones.append(Transform3D(Basis(Vector3.UP, a).scaled(Vector3(s, s * 0.7, s)), p))
+	sphere.material = rock
+	_multi(sphere, stones)
+	# leaves hang over the entrance
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 45:
+		_card(st, Vector3(x + rng.randf_range(-1.1, 1.1), rng.randf_range(0.2, 2.4), z + 3.6), 0.9)
+	var bush := MeshInstance3D.new()
+	bush.mesh = st.commit()
+	bush.material_override = _leaf_material()
+	add_child(bush)
+	for i in 7:
+		_lamp(Vector3(x + rng.randf_range(-2.2, 2.2), 0.15, z - 2.3 + rng.randf() * 0.4), Color(0.2, 0.9, 1.0), 0.09, 2.5 if i % 3 == 0 else 0.0)
+
+func _lamp(pos: Vector3, color: Color, size: float, reach: float) -> void:
+	var b := ball(size, glow(color, 4.0))
+	b.position = pos
+	add_child(b)
+	if reach > 0.0:
+		var l := OmniLight3D.new()
+		l.position = pos + Vector3(0, -0.2 if pos.y > 2.0 else 0.3, 0)
+		l.light_color = color
+		l.light_energy = 1.6
+		l.omni_range = reach
+		add_child(l)
+
+func _bridge() -> void:
+	var wood := world_pbr(Color(0.2, 0.12, 0.06), Color(0.45, 0.3, 0.17), 0.03, 0.8, 5.0, Vector3(1.4, 0.4, 0.4))
+	var cx := river_x(BRIDGE_Z)
+	box(Vector3(cx, 0.15, BRIDGE_Z), Vector3(14, 0.2, 3), wood)
+	for side in [-1.45, 1.45]:
+		box(Vector3(cx, 1.15, BRIDGE_Z + side), Vector3(14, 0.1, 0.1), wood, false)
+		for i in range(-3, 4):
+			box(Vector3(cx + i * 2.2, 0.7, BRIDGE_Z + side), Vector3(0.14, 0.95, 0.14), wood, false)
+	for px in [-3.0, 3.0]:
+		box(Vector3(cx + px, -1.0, BRIDGE_Z), Vector3(0.4, 2.1, 2.6), wood)
+
+func _river() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rows := 200
+	var cols := 10
+	for j in rows + 1:
+		var z := -70.0 + j * 0.7
+		for i in cols + 1:
+			var u := float(i) / cols
+			st.set_uv(Vector2(u, z))
+			st.set_normal(Vector3.UP)
+			st.add_vertex(Vector3(river_x(z) - 6.0 + u * 12.0, WATER, z))
+	for j in rows:
+		for i in cols:
+			var a: int = j * (cols + 1) + i
+			var c: int = a + cols + 1
+			for k in [a, a + 1, c, a + 1, c + 1, c]:
+				st.add_index(k)
+	var n := FastNoiseLite.new()
+	n.frequency = 0.04
+	n.fractal_octaves = 3
+	var img := n.get_seamless_image(256, 256)
+	img.convert(Image.FORMAT_RGBA8)
+	img.bump_map_to_normal_map(6.0)
+	img.generate_mipmaps()
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_disabled, depth_draw_opaque;
+uniform sampler2D ripples : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
+varying vec2 wp;
+void vertex() {
+	wp = VERTEX.xz;
+	VERTEX.y += sin(VERTEX.z * 1.6 - TIME * 2.2) * 0.025 + sin(VERTEX.x * 2.3 + TIME * 1.7) * 0.02;
+}
+void fragment() {
+	vec3 a = texture(ripples, wp * 0.16 + vec2(0.0, -TIME * 0.07)).rgb;
+	vec3 b = texture(ripples, wp * 0.37 + vec2(TIME * 0.02, -TIME * 0.12)).rgb;
+	NORMAL_MAP = normalize((a + b) - 1.0) * 0.5 + 0.5;
+	NORMAL_MAP_DEPTH = 0.8;
+	float d = texture(depth_tex, SCREEN_UV).r;
+	vec4 v = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, d, 1.0);
+	float thick = max(VERTEX.z - v.z / v.w, 0.0);
+	float deep = clamp(thick / 2.0, 0.0, 1.0);
+	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
+	float foam = (1.0 - smoothstep(0.0, 0.3, thick)) * smoothstep(0.45, 0.6, a.r + b.g - 0.5);
+	ALBEDO = mix(mix(vec3(0.06, 0.30, 0.28), vec3(0.01, 0.08, 0.12), deep), vec3(0.85), foam);
+	ROUGHNESS = mix(0.04, 0.6, foam);
+	METALLIC = 0.15;
+	SPECULAR = 0.8;
+	ALPHA = clamp(0.45 + deep * 0.45 + fresnel * 0.4 + foam, 0.0, 0.97);
+}
+"""
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	mat.set_shader_parameter("ripples", ImageTexture.create_from_image(img))
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	add_child(mi)
+
+# Keeps a player inside the map and out of trees, rocks and walls. y is the feet height.
+func collide(p: Vector2, y: float) -> Vector2:
 	for o in obstacles:
 		var c := Vector2(o.x, o.y)
-		if Geometry2D.get_closest_point_to_segment(c, a, b).distance_to(c) < o.z * 0.8:
+		var r: float = o.z + 0.3
+		if y < o.w - 0.2 and p.distance_squared_to(c) < r * r:
+			p = c + (p - c).normalized() * r
+	for w in walls:
+		var q: Rect2 = w[0].grow(0.28)
+		if y < w[2] - 0.45 and y + 1.7 > w[1] and q.has_point(p):
+			var push := [p.x - q.position.x, q.end.x - p.x, p.y - q.position.y, q.end.y - p.y]
+			match push.find(push.min()):
+				0: p.x = q.position.x
+				1: p.x = q.end.x
+				2: p.y = q.position.y
+				3: p.y = q.end.y
+	return p.clamp(Vector2(-HALF, -HALF), Vector2(HALF, HALF))
+
+# Height of the ground, bridge or furniture under the player.
+func floor_at(p: Vector2, y: float) -> float:
+	var best := height(p.x, p.y)
+	for w in walls:
+		if w[2] > best and w[2] <= y + 0.45 and w[0].grow(0.15).has_point(p):
+			best = w[2]
+	return best
+
+func blocked(a: Vector2, b: Vector2, y: float) -> bool:
+	for o in obstacles:
+		var c := Vector2(o.x, o.y)
+		if y + 1.4 < o.w and Geometry2D.get_closest_point_to_segment(c, a, b).distance_to(c) < o.z * 0.8:
 			return true
+	for i in range(1, 20):
+		var p := a.lerp(b, i / 20.0)
+		for w in walls:
+			if w[1] < y + 1.2 and w[2] > y + 1.2 and w[0].has_point(p):
+				return true
 	return false

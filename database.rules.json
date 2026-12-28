@@ -4,14 +4,52 @@
       "$room": {
         ".read": "auth != null && auth.token.firebase.sign_in_provider === 'google.com'",
         ".write": "auth != null && auth.token.firebase.sign_in_provider === 'google.com' && !data.exists()",
-        "state": { ".write": "auth != null && auth.token.firebase.sign_in_provider === 'google.com'" },
+        "state": {
+          ".write": "auth != null && auth.token.firebase.sign_in_provider === 'google.com'"
+        },
         "players": {
           "$uid": {
             ".write": "auth != null && auth.token.firebase.sign_in_provider === 'google.com' && auth.uid === $uid",
-            "found": { ".write": "auth != null && auth.token.firebase.sign_in_provider === 'google.com'" }
+            "found": {
+              ".write": "auth != null && auth.token.firebase.sign_in_provider === 'google.com'"
+            }
           }
         }
       }
+    },
+    "users": {
+      ".read": "auth != null && auth.token.firebase.sign_in_provider === 'google.com'",
+      "$uid": {
+        ".write": "auth != null && auth.token.firebase.sign_in_provider === 'google.com' && auth.uid === $uid"
+      }
+    },
+    "codes": {
+      "$code": {
+        ".read": "auth != null && auth.token.firebase.sign_in_provider === 'google.com'",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider === 'google.com' && !data.exists() && newData.val() === auth.uid"
+      }
+    },
+    "friends": {
+      "$uid": {
+        ".read": "auth != null && auth.token.firebase.sign_in_provider === 'google.com' && auth.uid === $uid",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider === 'google.com' && auth.uid === $uid",
+        "$friend": {
+          ".write": "auth != null && auth.token.firebase.sign_in_provider === 'google.com' && auth.uid === $friend"
+        }
+      }
+    },
+    "invites": {
+      "$uid": {
+        ".read": "auth != null && auth.token.firebase.sign_in_provider === 'google.com' && auth.uid === $uid",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider === 'google.com' && auth.uid === $uid",
+        "$from": {
+          ".write": "auth != null && auth.token.firebase.sign_in_provider === 'google.com' && auth.uid === $from"
+        }
+      }
+    },
+    "public": {
+      ".read": "auth != null && auth.token.firebase.sign_in_provider === 'google.com'",
+      ".write": "auth != null && auth.token.firebase.sign_in_provider === 'google.com'"
     }
   }
 }

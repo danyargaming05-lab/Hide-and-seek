@@ -99,3 +99,43 @@ func db(path: String, method: int = HTTPClient.METHOD_GET, value: Variant = null
 	var url: String = str(cfg.database_url).trim_suffix("/") + "/" + path + ".json?auth=" + id_token
 	var body := "" if method == HTTPClient.METHOD_GET else JSON.stringify(value)
 	return await _call(url, method, body)
+
+# ---- profile, friends, parties ----
+var code := ""
+
+func letters(n: int) -> String:
+	var all := "ABCDEFGHJKLMNPQRSTUVWXYZ"
+	var out := ""
+	for i in n:
+		out += all[randi() % all.length()]
+	return out
+
+func ok(r: Array) -> bool:
+	return r[0] == 200
+
+func ensure_profile() -> bool:
+	var r = await db("users/" + uid)
+	if not ok(r):
+		return false
+	if r[1] is Dictionary:
+		code = str(r[1].get("code", ""))
+	while code == "":
+		var c := letters(6)
+		if ok(await db("codes/" + c, HTTPClient.METHOD_PUT, uid)):
+			code = c
+		else:
+			return false
+	return ok(await db("users/" + uid, HTTPClient.METHOD_PATCH, {"name": player_name, "code": code, "t": {".sv": "timestamp"}}))
+
+func add_friend(friend_code: String) -> String:
+	var r = await db("codes/" + friend_code.strip_edges().to_upper())
+	if not (r[1] is String) or r[1] == uid:
+		return "Friend code not found"
+	var fid: String = r[1]
+	var them = await db("users/" + fid)
+	var their_name := "Friend"
+	if them[1] is Dictionary:
+		their_name = str(them[1].get("name", "Friend"))
+	await db("friends/" + uid + "/" + fid, HTTPClient.METHOD_PUT, their_name)
+	await db("friends/" + fid + "/" + uid, HTTPClient.METHOD_PUT, player_name)
+	return their_name + " added"

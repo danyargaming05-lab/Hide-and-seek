@@ -1,5 +1,8 @@
 name: Build APK
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -8,21 +11,34 @@ jobs:
     container: barichello/godot-ci:4.3
     steps:
       - uses: actions/checkout@v4
-      - name: Build
+      - name: Tools
+        run: apt-get update && apt-get install -y xvfb mesa-vulkan-drivers libvulkan1 python3
+      - name: Prepare
         run: |
           mkdir -p "$HOME/.local/share" "$HOME/.config"
           cp -r /root/.local/share/godot "$HOME/.local/share/"
           cp -r /root/.config/godot "$HOME/.config/"
-          mkdir -p build
           godot --headless --import || true
-          timeout 300 godot --headless --quit-after 120 2>&1 | tee run.log
-          if grep -E "SCRIPT ERROR|Parse Error" run.log; then exit 1; fi
+      - name: Two player online test
+        run: |
+          python3 mockdb.py & sleep 2
+          timeout 300 godot --headless -- --test=guest > guest.log 2>&1 & G=$!
+          H=0; timeout 300 godot --headless -- --test=host > host.log 2>&1 || H=$?
+          J=0; wait $G || J=$?
+          grep -hE "OK|FAIL|SCRIPT|Parse|added" host.log guest.log || true
+          test $H = 0 && test $J = 0 && ! grep -qE "SCRIPT ERROR|Parse Error| FAIL" host.log guest.log
+      - name: Screenshots
+        continue-on-error: true
+        run: |
+          mkdir -p /tmp/shots
+          SHOTS=/tmp/shots timeout 600 xvfb-run -a -s "-screen 0 1280x720x24" godot --resolution 1280x720 -- --test=shots 2>&1 | tee /tmp/shots/log.txt | tail -40
+          cd /tmp/shots && git init -q -b shots && git add . && git -c user.name=ci -c user.email=ci@localhost commit -qm shots
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" shots
+      - name: Export APK
+        run: |
+          mkdir -p build
           godot --headless --export-debug "Android" build/hide_seek.apk
           test -f build/hide_seek.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: hide-and-seek-apk
-          path: build/hide_seek.apk
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
