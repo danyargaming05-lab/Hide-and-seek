@@ -1,8 +1,13 @@
 extends Node
 
 const Character = preload("res://character.gd")
-const SEEK_TIME := 180.0
+const Hud = preload("res://hud.gd")
+const GOLD := Color(1.0, 0.78, 0.25)
+const RED := Color(1.0, 0.36, 0.3)
+const GREEN := Color(0.45, 0.9, 0.6)
+
 var hide_time := 30.0
+var seek_time := 180.0
 
 var net = preload("res://net.gd").new()
 var forest = preload("res://forest.gd").new()
@@ -10,28 +15,38 @@ var cam := Camera3D.new()
 var torch := SpotLight3D.new()
 var ui := CanvasLayer.new()
 var shade: ColorRect
+var card: PanelContainer
+var title: Label
 var menu: VBoxContainer
 var status: Label
-var info: Label
 var blind: ColorRect
-var tag_btn: Button
-var crouch_btn: Button
-var jump_btn: Button
+var top: PanelContainer
+var role_label: Label
+var time_label: Label
+var left_label: Label
+var big: Label
+var hint: Label
+var stick
+var tag_btn
+var jump_btn
+var crouch_btn
 var start_btn: Button
 var leave_btn: Button
-var party_btn: Button
 
 var online := false
 var female := false
 var room := ""
+var solo := false
 var public_room := false
 var session := 0
 var menu_id := 0
 var state: Dictionary = {}
 var players: Dictionary = {}
 var avatars: Dictionary = {}
+var bots: Dictionary = {}
 var preview_avatar: Node3D
 var clock_offset := 0.0
+var solo_ms := 1000000.0
 var playing := false
 var crouch := false
 var pos := Vector2(3, 3)
@@ -43,6 +58,10 @@ var move_id := -1
 var look_id := -1
 var move_from := Vector2.ZERO
 var move := Vector2.ZERO
+var seen_round := 0
+var left_base := false
+var safe_round := -1
+var first_found := ""
 
 func _ready() -> void:
 	randomize()
@@ -57,7 +76,7 @@ func _ready() -> void:
 	forest.build()
 	add_child(cam)
 	cam.fov = 70
-	cam.far = 180
+	cam.far = 150
 	cam.add_child(torch)
 	torch.spot_range = 22
 	torch.spot_angle = 28
@@ -77,26 +96,42 @@ func _ready() -> void:
 		online = await net.ensure_profile()
 	main_menu()
 
-func _label(text: String, size := 28) -> Label:
+# ---- UI building blocks ----
+func _label(text: String, size := 28, color := Color.WHITE) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.add_theme_font_size_override("font_size", size)
-	l.add_theme_color_override("font_outline_color", Color.BLACK)
-	l.add_theme_constant_override("outline_size", 8)
+	l.add_theme_color_override("font_color", color)
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
+	l.add_theme_constant_override("outline_size", 6)
 	return l
 
-func _button(parent: Node, text: String, action: Callable, width := 420) -> Button:
+func _box(color: Color, radius := 22, pad := 0) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = color
+	s.set_corner_radius_all(radius)
+	s.set_content_margin_all(pad)
+	s.anti_aliasing = true
+	return s
+
+func _button(parent: Node, text: String, action: Callable, style := "normal", width := 440) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.custom_minimum_size = Vector2(width, 68)
-	b.add_theme_font_size_override("font_size", 28)
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.07, 0.2, 0.13, 0.92)
-	style.set_corner_radius_all(16)
-	style.set_border_width_all(2)
-	style.border_color = Color(0.55, 0.85, 0.5)
-	for kind in ["normal", "hover", "pressed", "focus", "disabled"]:
-		b.add_theme_stylebox_override(kind, style)
+	b.custom_minimum_size = Vector2(width, 66)
+	b.add_theme_font_size_override("font_size", 27)
+	var fill := Color(1, 1, 1, 0.09)
+	var ink := Color.WHITE
+	if style == "primary":
+		fill = GOLD
+		ink = Color(0.09, 0.08, 0.02)
+	elif style == "ghost":
+		fill = Color(0, 0, 0, 0.25)
+		ink = Color(0.75, 0.85, 0.8)
+	for kind in ["normal", "hover", "focus", "disabled"]:
+		b.add_theme_stylebox_override(kind, _box(fill, 33))
+	b.add_theme_stylebox_override("pressed", _box(fill.darkened(0.25), 33))
+	for kind in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
+		b.add_theme_color_override(kind, ink)
 	if action.is_valid():
 		b.pressed.connect(action)
 	parent.add_child(b)
@@ -106,81 +141,117 @@ func _input_box(placeholder: String, length: int) -> LineEdit:
 	var e := LineEdit.new()
 	e.placeholder_text = placeholder
 	e.max_length = length
-	e.custom_minimum_size = Vector2(420, 62)
+	e.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	e.custom_minimum_size = Vector2(440, 62)
 	e.add_theme_font_size_override("font_size", 28)
+	e.add_theme_stylebox_override("normal", _box(Color(0, 0, 0, 0.4), 18, 10))
 	menu.add_child(e)
 	return e
 
+func _place(c: Control, preset: int, x: float, y: float, w: float, h: float) -> void:
+	ui.add_child(c)
+	c.set_anchors_preset(preset)
+	c.offset_left = x
+	c.offset_top = y
+	c.offset_right = x + w
+	c.offset_bottom = y + h
+
+func _centered(size: int, color: Color, y: float) -> Label:
+	var l := _label("", size, color)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_place(l, Control.PRESET_CENTER_TOP, -600, y, 1200, size * 1.4)
+	return l
+
 func _build_ui() -> void:
 	blind = ColorRect.new()
-	blind.color = Color.BLACK
+	blind.color = Color(0.01, 0.02, 0.02)
 	blind.set_anchors_preset(Control.PRESET_FULL_RECT)
 	blind.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	blind.visible = false
 	ui.add_child(blind)
+
+	top = PanelContainer.new()
+	top.add_theme_stylebox_override("panel", _box(Color(0.02, 0.07, 0.05, 0.75), 28, 10))
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(top, Control.PRESET_CENTER_TOP, -310, 14, 620, 70)
+	var row := HBoxContainer.new()
+	top.add_child(row)
+	role_label = _label("", 27, GOLD)
+	time_label = _label("", 40)
+	left_label = _label("", 27)
+	for l in [role_label, time_label, left_label]:
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.custom_minimum_size = Vector2(190, 0)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		row.add_child(l)
+	big = _centered(96, GOLD, 180)
+	hint = _centered(30, Color.WHITE, 310)
+
+	stick = Hud.new("stick", "", 105)
+	_place(stick, Control.PRESET_BOTTOM_LEFT, 50, -260, 210, 210)
+	jump_btn = Hud.new("jump", "JUMP", 72, GREEN)
+	_place(jump_btn, Control.PRESET_BOTTOM_RIGHT, -190, -200, 144, 144)
+	crouch_btn = Hud.new("crouch", "CROUCH", 58, Color(0.55, 0.75, 1.0))
+	_place(crouch_btn, Control.PRESET_BOTTOM_RIGHT, -340, -140, 116, 116)
+	tag_btn = Hud.new("tag", "TAG", 68, RED)
+	_place(tag_btn, Control.PRESET_BOTTOM_RIGHT, -200, -370, 136, 136)
+
 	shade = ColorRect.new()
-	shade.color = Color(0, 0.05, 0.03, 0.45)
-	shade.set_anchors_preset(Control.PRESET_LEFT_WIDE)
-	shade.offset_right = 520
+	shade.color = Color(0, 0.04, 0.03, 0.35)
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(shade)
-	info = _label("")
-	info.position = Vector2(30, 20)
-	ui.add_child(info)
+	card = PanelContainer.new()
+	card.add_theme_stylebox_override("panel", _box(Color(0.025, 0.08, 0.06, 0.92), 34, 30))
+	_place(card, Control.PRESET_LEFT_WIDE, 40, 24, 500, -48)
+	card.offset_bottom = -24
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 12)
+	card.add_child(column)
+	title = _label("", 44, GOLD)
+	column.add_child(title)
 	var scroll := ScrollContainer.new()
-	scroll.set_anchors_preset(Control.PRESET_LEFT_WIDE)
-	scroll.offset_left = 50
-	scroll.offset_right = 490
-	scroll.offset_top = 20
-	scroll.offset_bottom = -20
-	ui.add_child(scroll)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	column.add_child(scroll)
 	menu = VBoxContainer.new()
-	menu.add_theme_constant_override("separation", 10)
+	menu.add_theme_constant_override("separation", 12)
 	scroll.add_child(menu)
-	status = _label("", 24)
+	status = _label("", 22, Color(0.75, 0.86, 0.8))
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status.custom_minimum_size = Vector2(420, 0)
+	status.custom_minimum_size = Vector2(440, 0)
 	menu.add_child(status)
-	tag_btn = _hud_button("TAG", -250, -290)
-	jump_btn = _hud_button("JUMP", -250, -195)
-	crouch_btn = _hud_button("CROUCH", -250, -100)
-	start_btn = _button(ui, "Start round", _start_round, 300)
-	start_btn.position = Vector2(500, 110)
-	leave_btn = _button(ui, "Menu", leave, 150)
-	leave_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	leave_btn.offset_left = -180
-	leave_btn.offset_right = -30
-	leave_btn.offset_top = 20
-	party_btn = _button(ui, "Friends", party_menu, 150)
-	party_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	party_btn.offset_left = -350
-	party_btn.offset_right = -200
-	party_btn.offset_top = 20
-	for b in [start_btn, leave_btn, party_btn]:
-		b.visible = false
 
-# Touches on these are read in _input, so they work while the other thumb moves.
-func _hud_button(text: String, x: float, y: float) -> Button:
-	var b := _button(ui, text, Callable(), 220)
-	b.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	b.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	b.offset_left = x
-	b.offset_top = y
-	b.offset_right = x + 220
-	b.offset_bottom = y + 80
-	b.visible = false
-	return b
+	start_btn = _button(ui, "Start round", _start_round, "primary", 300)
+	start_btn.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	start_btn.offset_left = -150
+	start_btn.offset_right = 150
+	start_btn.offset_top = -110
+	start_btn.offset_bottom = -44
+	leave_btn = _button(ui, "Menu", leave, "ghost", 130)
+	leave_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	leave_btn.offset_left = -160
+	leave_btn.offset_right = -30
+	leave_btn.offset_top = 18
+	_hud(false)
+
+func _hud(on: bool) -> void:
+	for c in [top, big, hint, stick, jump_btn, crouch_btn, tag_btn, leave_btn]:
+		c.visible = on
+	start_btn.visible = false
+	blind.visible = false
 
 # ---- menus ----
-func _open(title: String) -> int:
+func _open(heading: String) -> int:
 	menu_id += 1
 	for c in menu.get_children():
 		if c != status:
 			menu.remove_child(c)
 			c.queue_free()
-	menu.get_parent().visible = true
+	card.visible = true
 	shade.visible = true
-	status.text = title
+	title.text = heading
+	status.text = ""
 	if preview_avatar:
 		preview_avatar.queue_free()
 		preview_avatar = null
@@ -188,29 +259,53 @@ func _open(title: String) -> int:
 
 func _close() -> void:
 	_open("")
-	menu.get_parent().visible = false
+	card.visible = false
 	shade.visible = false
 
 func main_menu() -> void:
-	var id := _open("FOREST HIDE AND SEEK")
+	var id := _open("HIDE & SEEK")
+	status.text = "Forest map"
+	_button(menu, "Play with bots", bots_menu, "primary")
 	_button(menu, "Play online", quick_play)
 	_button(menu, "Party with friends", party_menu)
 	_button(menu, "Character: " + ("Woman, 30" if female else "Man, 30"), character_menu)
-	_button(menu, "Explore alone", func(): _enter(""))
+	_button(menu, "Rules", rules_menu)
 	if not online:
 		if net.load_config():
 			_button(menu, "Sign in with Google", sign_in_menu)
-		else:
-			status.text += "\nOnline play needs Firebase keys (see SETUP.md)"
 		return
-	status.text += "\nSigned in as " + net.player_name
+	status.text += "  •  " + net.player_name
 	_watch_invites(id)
 
+func bots_menu() -> void:
+	_open("Your role")
+	status.text = "You play with 5 bots."
+	_button(menu, "Hider", func(): start_solo(false), "primary")
+	_button(menu, "Seeker", func(): start_solo(true), "primary")
+	_button(menu, "Back", main_menu, "ghost")
+
+func rules_menu() -> void:
+	_open("Rules")
+	_button(menu, "Back", main_menu, "ghost")
+	var l := _label("""1. One player is the SEEKER. Everyone else is a HIDER.
+2. The seeker closes their eyes and counts 30 seconds. The screen stays dark.
+3. Hiders hide before the count ends.
+4. Then the seeker has 3 minutes to search.
+5. Seeker: get close, face a hider and press TAG. A found hider is out.
+6. Hiders: run back to the golden BASE to be SAFE. You must first go far from the base.
+7. Crouching, especially in bushes, makes you harder for bots to see.
+8. Stay inside the fence.
+9. The seeker wins by finding every hider. Otherwise the hiders win.
+10. The first hider found is the next seeker.""", 22)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(430, 0)
+	menu.add_child(l)
+
 func character_menu() -> void:
-	_open("Choose your character")
-	_button(menu, "Man, 30", func(): _choose(false))
-	_button(menu, "Woman, 30", func(): _choose(true))
-	_button(menu, "Back", main_menu)
+	_open("Character")
+	_button(menu, "Man, 30", func(): _choose(false), "normal" if female else "primary")
+	_button(menu, "Woman, 30", func(): _choose(true), "primary" if female else "normal")
+	_button(menu, "Back", main_menu, "ghost")
 	preview_avatar = Character.build(female)
 	add_child(preview_avatar)
 
@@ -223,7 +318,7 @@ func _choose(value: bool) -> void:
 
 func sign_in_menu() -> void:
 	var id := _open("Connecting to Google...")
-	_button(menu, "Back", main_menu)
+	_button(menu, "Back", main_menu, "ghost")
 	var good = await net.sign_in(func(code, url):
 		if id == menu_id:
 			DisplayServer.clipboard_set(code)
@@ -294,12 +389,12 @@ func party_menu() -> void:
 	if room == "":
 		var code_box := _input_box("Party code", 4)
 		_button(menu, "Join party", func(): join(code_box.text.strip_edges().to_upper()))
-		_button(menu, "Create party", func(): create_room(false))
+		_button(menu, "Create party", func(): create_room(false), "primary")
 	_button(menu, "Back", func():
 		if room == "":
 			main_menu()
 		else:
-			_close())
+			_close(), "ghost")
 	var friends = await net.db("friends/" + net.uid)
 	if id != menu_id or not (friends[1] is Dictionary):
 		return
@@ -327,44 +422,82 @@ func _watch_invites(id: int) -> void:
 					shown.append(from)
 					_button(menu, "Join " + str(inv.get("name", "friend")), func():
 						net.db("invites/" + net.uid + "/" + from, HTTPClient.METHOD_DELETE)
-						join(str(inv.room)))
+						join(str(inv.room)), "primary")
 		await get_tree().create_timer(3.0).timeout
 
 # ---- game ----
-func _enter(code: String, is_public := false) -> void:
+func _reset(code: String) -> void:
 	session += 1
 	room = code
-	public_room = is_public
 	playing = true
 	state = {}
 	players = {}
+	bots = {}
+	seen_round = 0
+	safe_round = -1
+	first_found = ""
 	_close()
-	for b in [jump_btn, crouch_btn, leave_btn]:
-		b.visible = true
-	party_btn.visible = room != ""
+	_hud(true)
+	_spawn()
+
+func _spawn() -> void:
 	var a := randf() * TAU
-	pos = Vector2(cos(a), sin(a)) * 4.0
+	pos = Vector2(cos(a), sin(a)) * 3.5
 	feet = forest.height(pos.x, pos.y)
 	fall = 0.0
 	yaw = atan2(pos.x, pos.y)
 	pitch = 0.0
-	if room != "":
-		info.text = "Joining..."
-		_sync(session)
-	else:
-		info.text = "Left thumb moves, right thumb looks"
+	crouch = false
+	left_base = false
+
+func _enter(code: String, is_public := false) -> void:
+	_reset(code)
+	solo = false
+	public_room = is_public
+	_sync(session)
+
+func start_solo(as_seeker: bool) -> void:
+	_reset("BOTS")
+	solo = true
+	net.uid = net.uid if online else "me"
+	players[net.uid] = {"name": "You", "female": female}
+	for i in 5:
+		var id := "bot%d" % i
+		var a := TAU * i / 5.0
+		var p := Vector2(cos(a), sin(a)) * 3.0
+		players[id] = {"name": ["Sara", "Ali", "Lana", "Aram", "Dina"][i], "female": i % 2 == 0, "x": p.x, "z": p.y, "y": 0.0, "yaw": 0.0, "crouch": false}
+		bots[id] = {"pos": p, "y": 0.0, "path": PackedVector2Array(), "goal": p, "wait": 0.0, "stuck": 0.0, "left": false, "queue": [], "chase": ""}
+	_publish_me()
+	var seeker: String = net.uid if as_seeker else "bot%d" % (randi() % 5)
+	_new_round(seeker, 1)
+
+func _new_round(seeker: String, n: int) -> void:
+	state = {"host": net.uid, "round": n, "start": _now(), "seeker": seeker, "open": public_room}
+	first_found = ""
+	if not solo:
+		return
+	var free: Array = forest.spots.duplicate()
+	free.shuffle()
+	for id in bots:
+		var b: Dictionary = bots[id]
+		b.left = false
+		b.chase = ""
+		b.path = PackedVector2Array()
+		b.queue = forest.spots.duplicate()
+		b.queue.shuffle()
+		players[id].crouch = false
+		if id != seeker:
+			b.goal = free.pop_back()
+			b.path = forest.path(b.pos, b.goal)
 
 func leave() -> void:
 	session += 1
 	playing = false
-	if room != "":
+	if not solo and room != "":
 		net.db("rooms/" + room + "/players/" + net.uid, HTTPClient.METHOD_DELETE)
 	room = ""
-	info.text = ""
-	for b in [tag_btn, jump_btn, crouch_btn, leave_btn, party_btn, start_btn]:
-		b.visible = false
-	blind.visible = false
-	torch.visible = false
+	solo = false
+	_hud(false)
 	move = Vector2.ZERO
 	move_id = -1
 	look_id = -1
@@ -374,6 +507,8 @@ func leave() -> void:
 	main_menu()
 
 func _now() -> float:
+	if solo:
+		return solo_ms
 	return Time.get_unix_time_from_system() * 1000.0 + clock_offset
 
 func _elapsed() -> float:
@@ -382,22 +517,40 @@ func _elapsed() -> float:
 func _found(id: String) -> bool:
 	return int(players.get(id, {}).get("found", -1)) == int(state.get("round", 0))
 
+func _safe(id: String) -> bool:
+	return int(players.get(id, {}).get("safe", -1)) == int(state.get("round", 0))
+
+# Hiders who are still in play.
+func _hiding() -> Array:
+	var out: Array = []
+	for id in players:
+		if id != state.get("seeker", "") and not _found(id) and not _safe(id):
+			out.append(id)
+	return out
+
 func _phase() -> String:
 	if int(state.get("round", 0)) == 0:
 		return "lobby"
 	var t := _elapsed()
 	if t < hide_time:
 		return "hide"
-	var left := 0
+	return "seek" if t < hide_time + seek_time and not _hiding().is_empty() else "over"
+
+func _seeker_wins() -> bool:
 	for id in players:
 		if id != state.get("seeker", "") and not _found(id):
-			left += 1
-	return "seek" if t < hide_time + SEEK_TIME and left > 0 else "over"
+			return false
+	return true
+
+func _publish_me() -> void:
+	var me: Dictionary = players.get(net.uid, {})
+	me.merge({"name": "You", "female": female, "x": pos.x, "y": feet, "z": pos.y, "yaw": yaw, "crouch": crouch}, true)
+	players[net.uid] = me
 
 func _sync(mine: int) -> void:
 	while mine == session:
 		var path: String = "rooms/" + room
-		var me := {"name": net.player_name, "female": female, "x": pos.x, "y": feet, "z": pos.y, "yaw": yaw, "crouch": crouch, "t": {".sv": "timestamp"}}
+		var me := {"name": net.player_name, "female": female, "x": pos.x, "y": feet, "z": pos.y, "yaw": yaw, "crouch": crouch, "safe": safe_round, "t": {".sv": "timestamp"}}
 		var sent = await net.db(path + "/players/" + net.uid, HTTPClient.METHOD_PATCH, me)
 		if sent[1] is Dictionary and sent[1].has("t"):
 			clock_offset = float(sent[1].t) - Time.get_unix_time_from_system() * 1000.0
@@ -411,14 +564,12 @@ func _sync(mine: int) -> void:
 			for id in all:
 				if all[id].has("t") and _now() - float(all[id].t) < 10000.0:
 					players[id] = all[id]
-			# If the host left, the first remaining player takes over.
 			var ids := players.keys()
 			ids.sort()
 			if not players.has(state.host) and ids.size() > 0 and ids[0] == net.uid:
 				await net.db(path + "/state", HTTPClient.METHOD_PATCH, {"host": net.uid})
 			if public_room and state.get("host", "") == net.uid:
 				await net.db("public/" + room, HTTPClient.METHOD_PUT, {"t": {".sv": "timestamp"}, "n": players.size()})
-			# A round cannot continue without its seeker.
 			if _phase() in ["hide", "seek"] and not players.has(state.get("seeker", "")) and state.get("host", "") == net.uid:
 				await net.db(path + "/state", HTTPClient.METHOD_PATCH, {"round": 0})
 		await get_tree().create_timer(0.15).timeout
@@ -427,18 +578,31 @@ func _start_round() -> void:
 	var ids := players.keys()
 	if ids.size() < 2:
 		return
+	var seeker: String = first_found if players.has(first_found) else ids[randi() % ids.size()]
 	var n := int(state.get("round", 0)) + 1
-	state = {"host": net.uid, "round": n, "start": _now(), "seeker": ids[randi() % ids.size()], "open": public_room}
-	await net.db("rooms/" + room + "/state", HTTPClient.METHOD_PUT, state)
+	_new_round(seeker, n)
+	if solo:
+		_spawn()
+	else:
+		await net.db("rooms/" + room + "/state", HTTPClient.METHOD_PUT, state)
+
+func _mark_found(id: String) -> void:
+	if first_found == "":
+		first_found = id
+	if solo:
+		players[id].found = int(state.round)
+	else:
+		players[id].found = int(state.round)
+		net.db("rooms/" + room + "/players/" + id + "/found", HTTPClient.METHOD_PUT, int(state.round))
 
 func _target() -> String:
 	var forward := Vector2(-sin(yaw), -cos(yaw))
-	for id in players:
-		if id == net.uid or _found(id):
+	for id in _hiding():
+		if id == net.uid:
 			continue
 		var p := Vector2(players[id].x, players[id].z)
 		var d := p - pos
-		if d.length() < 3.5 and forward.dot(d.normalized()) > 0.85 and absf(float(players[id].get("y", 0)) - feet) < 1.5 and not forest.blocked(pos, p, feet):
+		if d.length() < 2.8 and forward.dot(d.normalized()) > 0.6 and absf(float(players[id].get("y", 0)) - feet) < 1.5 and not forest.blocked(pos, p, feet):
 			return id
 	return ""
 
@@ -448,24 +612,127 @@ func _jump() -> void:
 		crouch = false
 
 func _tag() -> void:
+	if state.get("seeker", "") != net.uid or _phase() != "seek":
+		return
 	var id := _target()
 	if id != "":
-		net.db("rooms/" + room + "/players/" + id + "/found", HTTPClient.METHOD_PUT, int(state.round))
+		_mark_found(id)
 
+# ---- bots ----
+func _sees(from: Vector2, facing: float, y: float, id: String) -> bool:
+	var p := Vector2(players[id].x, players[id].z)
+	var d := p - from
+	var reach := 15.0
+	if players[id].get("crouch", false):
+		reach = 2.5 if forest.in_bush(p) else 6.0
+	if d.length() > reach:
+		return false
+	if d.length() > 2.0 and Vector2(-sin(facing), -cos(facing)).dot(d.normalized()) < 0.45:
+		return false
+	return not forest.blocked(from, p, y)
+
+func _walk(b: Dictionary, speed: float, delta: float) -> bool:
+	var path: PackedVector2Array = b.path
+	while path.size() > 0 and b.pos.distance_to(path[0]) < 0.3:
+		path.remove_at(0)
+	b.path = path
+	if path.is_empty():
+		return false
+	var dir: Vector2 = (path[0] - b.pos).normalized()
+	var before: Vector2 = b.pos
+	b.pos = forest.collide(b.pos + dir * speed * delta, b.y)
+	b.stuck = b.stuck + delta if b.pos.distance_to(before) < speed * delta * 0.3 else 0.0
+	if b.stuck > 1.0:
+		b.stuck = 0.0
+		b.path = PackedVector2Array()
+	return true
+
+func _bots(delta: float) -> void:
+	var phase := _phase()
+	var seeker: String = state.get("seeker", "")
+	var hunter := Vector2(players[seeker].x, players[seeker].z)
+	for id in bots:
+		var b: Dictionary = bots[id]
+		var me: Dictionary = players[id]
+		var moving := false
+		var facing: float = me.yaw
+		if id == seeker:
+			if phase == "seek":
+				moving = _seek(id, b, delta)
+		elif (phase == "hide" or phase == "seek") and not _found(id):
+			var base_far: bool = b.pos.length() > 10.0
+			b.left = b.left or base_far
+			if phase == "seek" and not _safe(id):
+				if b.pos.length() < 2.3 and b.left:
+					me.safe = int(state.round)
+				# run for the base when the seeker is far away from it
+				elif b.goal != Vector2.ZERO and b.left and hunter.length() > 17.0 and hunter.distance_to(b.pos) > 14.0 and randf() < delta * 0.05:
+					b.goal = Vector2.ZERO
+					b.path = forest.path(b.pos, b.goal)
+			moving = _walk(b, 4.2, delta)
+			me.crouch = not moving and b.goal != Vector2.ZERO
+			if not moving and b.goal == Vector2.ZERO and not _safe(id):
+				b.path = forest.path(b.pos, b.goal)
+		b.y = forest.floor_at(b.pos, b.y if b.y != 0.0 else forest.height(b.pos.x, b.pos.y))
+		if moving and not b.path.is_empty():
+			var d: Vector2 = b.path[0] - b.pos
+			facing = atan2(-d.x, -d.y)
+		me.x = b.pos.x
+		me.z = b.pos.y
+		me.y = b.y
+		me.yaw = facing
+
+func _seek(id: String, b: Dictionary, delta: float) -> bool:
+	var me: Dictionary = players[id]
+	if b.chase != "" and not (b.chase in _hiding()):
+		b.chase = ""
+	for other in _hiding():
+		if b.chase == "" and _sees(b.pos, me.yaw, b.y, other):
+			b.chase = other
+	b.wait -= delta
+	if b.chase != "":
+		var p := Vector2(players[b.chase].x, players[b.chase].z)
+		if b.pos.distance_to(p) < 1.7 and not forest.blocked(b.pos, p, b.y):
+			_mark_found(b.chase)
+			b.chase = ""
+			return false
+		if b.wait <= 0.0 or b.path.is_empty():
+			b.wait = 0.5
+			b.path = forest.path(b.pos, p)
+		return _walk(b, 4.0, delta)
+	if _walk(b, 3.6, delta):
+		return true
+	# look around, then check the next hiding place
+	if b.wait <= 0.0:
+		if b.queue.is_empty():
+			b.queue = forest.spots.duplicate()
+			b.queue.shuffle()
+		var next: Vector2 = b.queue[0]
+		for q in b.queue:
+			if b.pos.distance_to(q) < b.pos.distance_to(next):
+				next = q
+		b.queue.erase(next)
+		b.path = forest.path(b.pos, next)
+		b.wait = 1.2
+	else:
+		me.yaw = me.yaw + delta * 4.0
+	return false
+
+# ---- input ----
 func _input(event: InputEvent) -> void:
-	if not playing or menu.get_parent().visible:
+	if not playing or card.visible:
 		return
 	var width := get_viewport().get_visible_rect().size.x
 	if event is InputEventScreenTouch:
 		if event.pressed:
-			for b in [leave_btn, party_btn, start_btn]:
+			for b in [leave_btn, start_btn]:
 				if b.visible and b.get_global_rect().has_point(event.position):
 					return
-			if tag_btn.visible and tag_btn.get_global_rect().has_point(event.position):
+			if tag_btn.hit(event.position):
 				_tag()
-			elif jump_btn.get_global_rect().has_point(event.position):
+			elif jump_btn.hit(event.position):
 				_jump()
-			elif crouch_btn.get_global_rect().has_point(event.position):
+			elif crouch_btn.hit(event.position):
 				crouch = not crouch
 			elif event.position.x < width / 2 and move_id < 0:
 				move_id = event.index
@@ -484,28 +751,35 @@ func _input(event: InputEvent) -> void:
 			yaw -= event.relative.x * 0.005
 			pitch = clampf(pitch - event.relative.y * 0.004, -1.2, 1.2)
 
+# ---- every frame ----
 func _process(delta: float) -> void:
 	if not playing:
 		if preview_avatar:
 			var base: float = forest.height(0, 8)
 			preview_avatar.position = Vector3(0, base, 8)
 			preview_avatar.rotation.y = PI + sin(Time.get_ticks_msec() * 0.001) * 0.6
-			cam.position = Vector3(-0.7, base + 1.3, 10.6)
+			cam.position = Vector3(-0.9, base + 1.3, 10.8)
 			cam.rotation = Vector3(-0.1, 0, 0)
 		else:
-			cam.position = Vector3(2, 4.5, 16)
-			cam.rotation = Vector3(-0.15, -0.55, 0)
+			cam.position = Vector3(6, 5.0, 13)
+			cam.rotation = Vector3(-0.25, 0.55, 0)
 		return
-	var phase := _phase() if room != "" else "preview"
-	var seeker: bool = state.get("seeker", "") == net.uid and room != ""
-	var frozen := (phase == "hide" and seeker) or (phase == "seek" and _found(net.uid))
-	blind.visible = phase == "hide" and seeker
 	delta = minf(delta, 0.05)
-	if not frozen:
-		var speed := 1.8 if crouch else (4.8 if seeker else 4.2)
+	if solo:
+		solo_ms += delta * 1000.0
+		_publish_me()
+		_bots(delta)
+	var phase := _phase()
+	var seeker: bool = state.get("seeker", "") == net.uid
+	if int(state.get("round", 0)) != seen_round:
+		seen_round = int(state.get("round", 0))
+		if seen_round > 0:
+			_spawn()
+	if not (phase == "hide" and seeker):
+		var speed := 1.8 if crouch else (4.6 if seeker else 4.2)
 		if feet < forest.WATER - 0.4:
 			speed *= 0.55
-		var dir := Vector2(move.x, move.y).rotated(-yaw)
+		var dir := move.rotated(-yaw)
 		pos = forest.collide(pos + dir * speed * delta, feet)
 	fall -= 14.0 * delta
 	feet += fall * delta
@@ -513,15 +787,25 @@ func _process(delta: float) -> void:
 	if feet <= ground:
 		feet = ground
 		fall = 0.0
+	# reaching the base makes a hider safe, once they have been away from it
+	left_base = left_base or pos.length() > 10.0
+	if phase == "seek" and not seeker and left_base and pos.length() < 2.3 and not _found(net.uid):
+		safe_round = int(state.round)
+		if players.has(net.uid):
+			players[net.uid].safe = safe_round
 	cam.position = Vector3(pos.x, feet + (0.9 if crouch else 1.65), pos.y)
 	cam.rotation = Vector3(pitch, yaw, 0)
 	torch.visible = seeker and phase == "seek"
+	_draw_players(delta, phase)
+	_draw_hud(phase, seeker)
+
+func _draw_players(delta: float, phase: String) -> void:
 	for id in avatars.keys():
 		if not players.has(id):
 			avatars[id].queue_free()
 			avatars.erase(id)
 	for id in players:
-		if id == net.uid:
+		if id == net.uid or not players[id].has("x"):
 			continue
 		var p: Dictionary = players[id]
 		var fresh := not avatars.has(id)
@@ -531,29 +815,56 @@ func _process(delta: float) -> void:
 		var a: Node3D = avatars[id]
 		var goal := Vector3(p.x, float(p.get("y", 0)), p.z)
 		var gap := Vector2(a.position.x - goal.x, a.position.z - goal.z).length()
-		a.position = goal if fresh else a.position.lerp(goal, minf(1.0, delta * 8.0))
+		a.position = goal if fresh else a.position.lerp(goal, minf(1.0, delta * 10.0))
 		a.rotation.y = lerp_angle(a.rotation.y, float(p.yaw), minf(1.0, delta * 8.0))
 		a.scale.y = 0.6 if p.get("crouch", false) else 1.0
-		a.visible = not (phase == "seek" and _found(id))
+		a.visible = not (phase != "over" and _found(id))
 		a.get_node("Mark").visible = id == state.get("seeker", "")
-		Character.animate(a, clampf(gap * 3.0, 0.0, 1.0), Time.get_ticks_msec() * 0.001)
+		Character.animate(a, clampf(gap * 4.0, 0.0, 1.0), Time.get_ticks_msec() * 0.001)
+
+func _draw_hud(phase: String, seeker: bool) -> void:
+	var out := _found(net.uid)
+	var safe := _safe(net.uid)
+	var t := _elapsed()
+	var hiders := _hiding()
+	blind.visible = phase == "hide" and seeker
 	tag_btn.visible = seeker and phase == "seek"
-	tag_btn.modulate = Color(1, 0.4, 0.3) if tag_btn.visible and _target() != "" else Color.WHITE
-	start_btn.visible = room != "" and state.get("host", "") == net.uid and phase in ["lobby", "over"] and players.size() >= 2
-	if room == "" or state.is_empty():
-		return
-	var head := "%s %s   Players %d\n" % ["Online game" if public_room else "Party code", room, players.size()]
+	tag_btn.active = tag_btn.visible and _target() != ""
+	crouch_btn.active = crouch
+	stick.knob = move
+	for c in [stick, tag_btn, crouch_btn, jump_btn]:
+		c.queue_redraw()
+	start_btn.visible = phase in ["lobby", "over"] and state.get("host", net.uid) == net.uid and players.size() >= 2
+	start_btn.text = "Start round" if phase == "lobby" else "Play again"
+	role_label.text = "SEEKER" if seeker else "HIDER"
+	role_label.add_theme_color_override("font_color", RED if seeker else GREEN)
+	var left: float = hide_time - t if phase == "hide" else hide_time + seek_time - t
+	time_label.text = "%d:%02d" % [int(ceil(left)) / 60, int(ceil(left)) % 60] if phase in ["hide", "seek"] else "--:--"
+	left_label.text = "Hiding: %d" % hiders.size()
+	big.text = ""
+	hint.text = ""
 	match phase:
 		"lobby":
-			info.text = head + "Waiting for the host (2 players minimum)"
+			role_label.text = "Room " + room
+			left_label.text = "Players: %d" % players.size()
+			hint.text = "Waiting for players. The host starts with 2 or more."
 		"hide":
-			info.text = head + ("You are the SEEKER. Wait " if seeker else "HIDE! ") + str(int(hide_time - _elapsed()) + 1)
+			big.text = str(int(ceil(left)))
+			hint.text = "You are the SEEKER. Eyes closed, keep counting!" if seeker else "You are a HIDER. Find a hiding place!"
 		"seek":
-			var role := "Find them!" if seeker else ("You were found" if _found(net.uid) else "Stay hidden")
-			info.text = head + role + "  " + str(int(hide_time + SEEK_TIME - _elapsed()) + 1)
+			if t - hide_time < 2.0:
+				big.text = "GO!" if seeker else "HIDE!"
+			if seeker:
+				for id in hiders:
+					if Vector2(players[id].x, players[id].z).distance_to(pos) < 8.0:
+						hint.text = "Someone is close..."
+			elif out:
+				hint.text = "You were found. Watch the others."
+			elif safe:
+				hint.text = "SAFE! You made it to the base."
+			else:
+				hint.text = "Stay hidden, or run to the golden base!" if left_base else "Get away from the base!"
 		"over":
-			var survivors := 0
-			for id in players:
-				if id != state.get("seeker", "") and not _found(id):
-					survivors += 1
-			info.text = head + ("Hiders win!" if survivors > 0 else "Seeker wins!")
+			var won: bool = _seeker_wins() if seeker else not _seeker_wins()
+			big.text = "YOU WIN!" if won else "YOU LOSE"
+			hint.text = "Seeker found everyone." if _seeker_wins() else "Some hiders were never found."

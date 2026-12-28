@@ -25,6 +25,10 @@ func _ready() -> void:
 		await shots()
 		get_tree().quit()
 		return
+	if role == "bots":
+		await bot_rounds()
+		get_tree().quit()
+		return
 	var net = game.net
 	net.cfg = {"database_url": "http://127.0.0.1:8765", "api_key": "x", "client_id": "x", "client_secret": "x"}
 	net.uid = role
@@ -65,6 +69,33 @@ func _ready() -> void:
 	await wait(3.0)
 	get_tree().quit()
 
+# Plays whole rounds against the bots at high speed, with the player standing still.
+func bot_rounds() -> void:
+	game.hide_time = 20.0
+	game.seek_time = 120.0
+	Engine.max_fps = 60
+	Engine.time_scale = 3.0
+	for seeker in [false, true]:
+		game.start_solo(seeker)
+		var travelled := 0.0
+		var last := {}
+		while game._phase() != "over":
+			await wait(1.0)
+			for id in game.bots:
+				var p: Vector2 = game.bots[id].pos
+				travelled += p.distance_to(last.get(id, p))
+				last[id] = p
+		var found := 0
+		var safe := 0
+		for id in game.players:
+			found += int(game._found(id))
+			safe += int(game._safe(id))
+		print("bots OK: round finished, player_is_seeker=", seeker, " found=", found, " safe=", safe, " metres=", int(travelled))
+		if travelled < 50.0 or (not seeker and found + safe == 0):
+			print("bots FAIL: bots are not playing")
+			get_tree().quit(1)
+		game.leave()
+
 func shot(id: String) -> void:
 	await wait(1.0)
 	await RenderingServer.frame_post_draw
@@ -79,20 +110,34 @@ func look(from: Vector3, at: Vector3) -> void:
 func shots() -> void:
 	game.main_menu()
 	await shot("1_menu")
+	game.rules_menu()
+	await shot("2_rules")
 	game.character_menu()
-	await shot("2_man")
-	game._choose(true)
-	await shot("3_woman")
+	await shot("3_character")
+	game.start_solo(false)
+	await wait(4.0)
+	await shot("4_countdown_hider")
+	game.hide_time = 6.0
+	await wait(3.0)
+	await shot("5_seeking")
+	game.leave()
+	game.hide_time = 30.0
+	game.start_solo(true)
+	await shot("6_countdown_seeker")
+	game.hide_time = 1.0
+	game.pos = Vector2(0, 6)
+	await wait(1.0)
+	var p: Dictionary = game.players.bot0
+	p.x = 0.0
+	p.z = 4.0
+	p.y = game.forest.height(0, 4)
+	game.bots.bot0.pos = Vector2(0, 4)
+	game.bots.bot0.path = PackedVector2Array()
+	game.yaw = 0.0
+	await shot("7_tag")
+	game.leave()
 	game._close()
 	game.set_process(false)
 	var f = game.forest
-	var h: Vector2 = f.HOUSES[0]
-	look(Vector3(h.x + 7, 3, h.y + 11), Vector3(h.x, 1.5, h.y))
-	await shot("4_house")
-	look(Vector3(h.x - 1.5, 1.7, h.y + 2.4), Vector3(h.x + 2, 1.0, h.y - 3))
-	await shot("5_inside")
-	var rx: float = f.river_x(12.0)
-	look(Vector3(rx - 7, 2.5, 16), Vector3(f.river_x(0.0), -0.5, 0))
-	await shot("6_river")
-	look(Vector3(f.CAVE.x + 4, 2, f.CAVE.y + 10), Vector3(f.CAVE.x, 1.2, f.CAVE.y))
-	await shot("7_cave")
+	look(Vector3(2, 46, 34), Vector3(0, 0, 0))
+	await shot("8_whole_map")

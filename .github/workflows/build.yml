@@ -27,6 +27,11 @@ jobs:
           J=0; wait $G || J=$?
           grep -hE "OK|FAIL|SCRIPT|Parse|added" host.log guest.log || true
           test $H = 0 && test $J = 0 && ! grep -qE "SCRIPT ERROR|Parse Error| FAIL" host.log guest.log
+      - name: Bot rounds test
+        run: |
+          timeout 600 godot --headless -- --test=bots > bots.log 2>&1 || { cat bots.log | tail -30; exit 1; }
+          grep -hE "OK|FAIL|SCRIPT|Parse" bots.log || true
+          ! grep -qE "SCRIPT ERROR|Parse Error| FAIL" bots.log
       - name: Screenshots
         continue-on-error: true
         run: |

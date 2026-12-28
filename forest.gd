@@ -1,19 +1,22 @@
 extends Node3D
 # Procedural forest. Fixed seed, so every phone builds the same map.
 
-const HALF := 60.0
+const HALF := 30.0
 var rng := RandomNumberGenerator.new()
 var hills := FastNoiseLite.new()
 var obstacles: Array = [] # Vector4(x, z, radius, top)
 var walls: Array = [] # [Rect2, bottom, top]
+var spots: Array = [] # good hiding places
+var bushes: Array = []
+var nav := AStarGrid2D.new()
 
 const WATER := -0.7
-const HOUSES := [Vector2(-18, -10), Vector2(-6, 22), Vector2(-32, 16)]
-const CAVE := Vector2(-28, -28)
+const HOUSES := [Vector2(-17, -5), Vector2(-3, 19), Vector2(-20, 15)]
+const CAVE := Vector2(-15, -21)
 const BRIDGE_Z := 0.0
 
 func river_x(z: float) -> float:
-	return 22.0 + sin(z * 0.06) * 7.0
+	return 19.0 + sin(z * 0.09) * 4.0
 
 func height(x: float, z: float) -> float:
 	var h := hills.get_noise_2d(x, z) * 4.0
@@ -42,7 +45,12 @@ func build() -> void:
 	var roof := world_pbr(Color(0.25, 0.07, 0.05), Color(0.5, 0.18, 0.1), 0.08, 0.8, 8.0, Vector3(0.5, 0.5, 0.5))
 	for i in HOUSES.size():
 		_house(HOUSES[i], wood, roof, i != 1)
+		var h: Vector2 = HOUSES[i]
+		spots.append(h + Vector2(-3.3, 1.25))
+		spots.append(h + (Vector2(2.0, -4.3) if i != 1 else Vector2(3.0, -2.0)))
 	_cave(world_pbr(Color(0.2, 0.2, 0.2), Color(0.5, 0.48, 0.44), 0.03, 0.85, 8.0, Vector3(0.35, 0.35, 0.35)))
+	_play_area(wood)
+	_build_nav()
 
 func _sky() -> void:
 	var sm := ProceduralSkyMaterial.new()
@@ -113,7 +121,7 @@ func _finish(st: SurfaceTool) -> ArrayMesh:
 func _terrain() -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var n := 120
+	var n := 90
 	var step := (HALF * 2.0 + 20.0) / n
 	for j in n + 1:
 		for i in n + 1:
@@ -246,7 +254,7 @@ func _trees(bark: Material) -> void:
 	var leaves := _leaf_material()
 	for v in 4:
 		var list: Array = []
-		for i in 55:
+		for i in 20:
 			var p := _spot(9.0)
 			var s := rng.randf_range(0.75, 1.25)
 			list.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), p - Vector3(0, 0.15, 0)))
@@ -274,7 +282,7 @@ func _rocks(mat: Material) -> void:
 	var mesh := _finish(st)
 	mesh.surface_set_material(0, mat)
 	var list: Array = []
-	for i in 45:
+	for i in 18:
 		var p := _spot(7.0)
 		var s := rng.randf_range(0.6, 2.0)
 		list.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * 0.8, s)), p))
@@ -288,7 +296,7 @@ func _logs(bark: Material) -> void:
 	var mesh := _finish(st)
 	mesh.surface_set_material(0, bark)
 	var list: Array = []
-	for i in 22:
+	for i in 8:
 		var p := _spot(8.0)
 		var yaw := rng.randf() * TAU
 		list.append(Transform3D(Basis(Vector3.UP, yaw), p + Vector3(0, 0.35, 0)))
@@ -339,12 +347,12 @@ void fragment() {
 	mat.shader = sh
 	mesh.surface_set_material(0, mat)
 	# Split into tiles so far grass is skipped on phones.
-	var tile := 15.0
-	for gx in 8:
-		for gz in 8:
-			var origin := Vector3(-HALF + gx * tile + tile / 2, 0, -HALF + gz * tile + tile / 2)
+	var tile := 16.0
+	for gx in 4:
+		for gz in 4:
+			var origin := Vector3(-32.0 + gx * tile + tile / 2, 0, -32.0 + gz * tile + tile / 2)
 			var list: Array = []
-			for i in 190:
+			for i in 200:
 				var x := rng.randf_range(-tile / 2, tile / 2)
 				var z := rng.randf_range(-tile / 2, tile / 2)
 				var s := rng.randf_range(0.7, 1.35)
@@ -353,7 +361,7 @@ void fragment() {
 					continue
 				var y := height(here.x, here.y)
 				list.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), Vector3(x, y, z)))
-			var node := _multi(mesh, list, 42.0)
+			var node := _multi(mesh, list, 45.0)
 			node.position = origin
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
@@ -375,6 +383,78 @@ func ball(radius: float, mat: Material) -> MeshInstance3D:
 	mi.mesh = s
 	mi.material_override = mat
 	return mi
+
+# The base (where hiders run to be safe), bushes to hide in and the border fence.
+func _play_area(wood: Material) -> void:
+	box(Vector3(0, 1.6, 0), Vector3(0.14, 3.2, 0.14), wood, false)
+	box(Vector3(0.55, 2.85, 0), Vector3(0.95, 0.6, 0.04), glow(Color(1.0, 0.75, 0.1), 2.0), false)
+	var ring := TorusMesh.new()
+	ring.inner_radius = 2.0
+	ring.outer_radius = 2.2
+	var mi := MeshInstance3D.new()
+	mi.mesh = ring
+	mi.material_override = glow(Color(1.0, 0.75, 0.1), 2.5)
+	mi.position = Vector3(0, 0.05, 0)
+	mi.scale.y = 0.2
+	add_child(mi)
+	var leaves := _leaf_material()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for c in 34:
+		_card(st, Vector3(rng.randf_range(-0.9, 0.9), rng.randf_range(0.2, 1.2), rng.randf_range(-0.9, 0.9)), 0.85)
+	var mesh := st.commit()
+	mesh.surface_set_material(0, leaves)
+	var list: Array = []
+	for i in 16:
+		var p := _spot(9.0)
+		bushes.append(Vector2(p.x, p.z))
+		spots.append(Vector2(p.x, p.z))
+		list.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU), p))
+	_multi(mesh, list)
+	spots.append(CAVE + Vector2(-1.5, -1.2))
+	spots.append(CAVE + Vector2(1.5, -1.2))
+	spots.append(Vector2(river_x(BRIDGE_Z) + 1.5, BRIDGE_Z))
+	var edge := HALF + 0.6
+	for k in range(-15, 16):
+		var t := k * 2.0
+		for p in [Vector2(t, -edge), Vector2(t, edge), Vector2(-edge, t), Vector2(edge, t)]:
+			var y := height(p.x, p.y)
+			box(Vector3(p.x, y + 0.6, p.y), Vector3(0.18, 1.3, 0.18), wood, false)
+			var along := Vector3(2.0, 0.1, 0.08) if absf(p.y) > HALF else Vector3(0.08, 0.1, 2.0)
+			box(Vector3(p.x, y + 0.95, p.y), along, wood, false)
+
+func in_bush(p: Vector2) -> bool:
+	for b in bushes:
+		if p.distance_to(b) < 1.3:
+			return true
+	return false
+
+func _cell(p: Vector2) -> Vector2i:
+	var c := Vector2i(((p + Vector2(HALF, HALF)) * 2.0).round())
+	c = c.clamp(Vector2i.ZERO, nav.region.size - Vector2i.ONE)
+	for r in 8:
+		for dx in range(-r, r + 1):
+			for dz in range(-r, r + 1):
+				var q := c + Vector2i(dx, dz)
+				if nav.region.has_point(q) and not nav.is_point_solid(q):
+					return q
+	return c
+
+func _build_nav() -> void:
+	var size := int(HALF * 4) + 1
+	nav.region = Rect2i(0, 0, size, size)
+	nav.cell_size = Vector2(0.5, 0.5)
+	nav.offset = Vector2(-HALF, -HALF)
+	nav.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	nav.update()
+	for x in size:
+		for z in size:
+			var p := nav.offset + Vector2(x, z) * 0.5
+			if collide(p, height(p.x, p.y)).distance_to(p) > 0.05:
+				nav.set_point_solid(Vector2i(x, z))
+
+func path(from: Vector2, to: Vector2) -> PackedVector2Array:
+	return nav.get_point_path(_cell(from), _cell(to))
 
 func world_pbr(dark: Color, light: Color, freq: float, rough: float, bump: float, scale: Vector3) -> StandardMaterial3D:
 	var m := pbr(dark, light, freq, rough, bump, scale)
