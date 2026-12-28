@@ -308,6 +308,11 @@ func character_menu() -> void:
 	_button(menu, "Back", main_menu, "ghost")
 	preview_avatar = Character.build(female)
 	add_child(preview_avatar)
+	var lamp := OmniLight3D.new()
+	lamp.position = Vector3(0.6, 1.8, -1.6)
+	lamp.omni_range = 4.0
+	lamp.light_energy = 1.8
+	preview_avatar.add_child(lamp)
 
 func _choose(value: bool) -> void:
 	female = value
@@ -442,7 +447,7 @@ func _reset(code: String) -> void:
 
 func _spawn() -> void:
 	var a := randf() * TAU
-	pos = Vector2(cos(a), sin(a)) * 3.5
+	pos = Vector2(cos(a), sin(a)) * 1.6
 	feet = forest.height(pos.x, pos.y)
 	fall = 0.0
 	yaw = atan2(pos.x, pos.y)
@@ -795,7 +800,6 @@ func _process(delta: float) -> void:
 			players[net.uid].safe = safe_round
 	cam.position = Vector3(pos.x, feet + (0.9 if crouch else 1.65), pos.y)
 	cam.rotation = Vector3(pitch, yaw, 0)
-	torch.visible = seeker and phase == "seek"
 	_draw_players(delta, phase)
 	_draw_hud(phase, seeker)
 
