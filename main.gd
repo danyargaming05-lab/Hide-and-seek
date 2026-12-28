@@ -3,6 +3,9 @@ extends Node
 const Character = preload("res://character.gd")
 const Hud = preload("res://hud.gd")
 const GOLD := Color(1.0, 0.78, 0.25)
+const LEAF := Color(0.545, 0.867, 0.231) # logo background
+const CREAM := Color(0.996, 1.0, 0.729)
+const DARK := Color(0.13, 0.22, 0.02)
 const RED := Color(1.0, 0.36, 0.3)
 const GREEN := Color(0.45, 0.9, 0.6)
 
@@ -45,6 +48,8 @@ var players: Dictionary = {}
 var avatars: Dictionary = {}
 var bots: Dictionary = {}
 var preview_avatar: Node3D
+var lobby: Control
+var stage := SubViewport.new()
 var clock_offset := 0.0
 var solo_ms := 1000000.0
 var playing := false
@@ -122,8 +127,8 @@ func _button(parent: Node, text: String, action: Callable, style := "normal", wi
 	var fill := Color(1, 1, 1, 0.09)
 	var ink := Color.WHITE
 	if style == "primary":
-		fill = GOLD
-		ink = Color(0.09, 0.08, 0.02)
+		fill = CREAM
+		ink = DARK
 	elif style == "ghost":
 		fill = Color(0, 0, 0, 0.25)
 		ink = Color(0.75, 0.85, 0.8)
@@ -196,19 +201,15 @@ func _build_ui() -> void:
 	tag_btn = Hud.new("tag", "TAG", 68, RED)
 	_place(tag_btn, Control.PRESET_BOTTOM_RIGHT, -200, -370, 136, 136)
 
-	shade = ColorRect.new()
-	shade.color = Color(0, 0.04, 0.03, 0.35)
-	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
-	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ui.add_child(shade)
+	_build_lobby()
 	card = PanelContainer.new()
-	card.add_theme_stylebox_override("panel", _box(Color(0.025, 0.08, 0.06, 0.92), 34, 30))
+	card.add_theme_stylebox_override("panel", _box(DARK, 34, 30))
 	_place(card, Control.PRESET_LEFT_WIDE, 40, 24, 500, -48)
 	card.offset_bottom = -24
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 12)
 	card.add_child(column)
-	title = _label("", 44, GOLD)
+	title = _label("", 40, CREAM)
 	column.add_child(title)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -241,6 +242,73 @@ func _hud(on: bool) -> void:
 	start_btn.visible = false
 	blind.visible = false
 
+func _build_lobby() -> void:
+	lobby = ColorRect.new()
+	lobby.color = LEAF
+	lobby.set_anchors_preset(Control.PRESET_FULL_RECT)
+	lobby.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.add_child(lobby)
+	var logo := TextureRect.new()
+	logo.texture = load("res://logo.png")
+	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lobby.add_child(logo)
+	logo.anchor_left = 0.0
+	logo.anchor_right = 1.0
+	logo.anchor_bottom = 1.0
+	logo.offset_left = 560
+	logo.offset_right = -360
+	logo.offset_top = 60
+	logo.offset_bottom = -60
+	var box := SubViewportContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lobby.add_child(box)
+	box.anchor_left = 1.0
+	box.anchor_right = 1.0
+	box.anchor_bottom = 1.0
+	box.offset_left = -360
+	box.offset_right = -20
+	stage.own_world_3d = true
+	stage.transparent_bg = true
+	stage.msaa_3d = Viewport.MSAA_4X
+	stage.size = Vector2i(340, 720)
+	box.stretch = true
+	box.add_child(stage)
+	var env := Environment.new()
+	env.background_mode = Environment.BG_CLEAR_COLOR
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.75, 0.8, 0.7)
+	env.ambient_light_energy = 0.6
+	var we := WorldEnvironment.new()
+	we.environment = env
+	stage.add_child(we)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-30, 35, 0)
+	stage.add_child(sun)
+	var podium := MeshInstance3D.new()
+	var disc := CylinderMesh.new()
+	disc.top_radius = 0.6
+	disc.bottom_radius = 0.65
+	disc.height = 0.1
+	podium.mesh = disc
+	var paint := StandardMaterial3D.new()
+	paint.albedo_color = Color(0.2, 0.33, 0.02)
+	podium.material_override = paint
+	podium.position.y = -0.05
+	stage.add_child(podium)
+	var view := Camera3D.new()
+	view.fov = 34
+	view.position = Vector3(0, 1.15, 3.6)
+	view.rotation.x = -0.07
+	stage.add_child(view)
+
+func _show_character() -> void:
+	if preview_avatar:
+		preview_avatar.queue_free()
+	preview_avatar = Character.build(female)
+	stage.add_child(preview_avatar)
+
 # ---- menus ----
 func _open(heading: String) -> int:
 	menu_id += 1
@@ -249,21 +317,21 @@ func _open(heading: String) -> int:
 			menu.remove_child(c)
 			c.queue_free()
 	card.visible = true
-	shade.visible = true
+	lobby.visible = not playing
+	get_viewport().disable_3d = lobby.visible
 	title.text = heading
 	status.text = ""
-	if preview_avatar:
-		preview_avatar.queue_free()
-		preview_avatar = null
 	return menu_id
 
 func _close() -> void:
 	_open("")
 	card.visible = false
-	shade.visible = false
+	lobby.visible = false
+	get_viewport().disable_3d = false
 
 func main_menu() -> void:
-	var id := _open("HIDE & SEEK")
+	var id := _open("LOBBY")
+	_show_character()
 	status.text = "Forest map"
 	_button(menu, "Play with bots", bots_menu, "primary")
 	_button(menu, "Play online", quick_play)
@@ -306,13 +374,7 @@ func character_menu() -> void:
 	_button(menu, "Man, 30", func(): _choose(false), "normal" if female else "primary")
 	_button(menu, "Woman, 30", func(): _choose(true), "primary" if female else "normal")
 	_button(menu, "Back", main_menu, "ghost")
-	preview_avatar = Character.build(female)
-	add_child(preview_avatar)
-	var lamp := OmniLight3D.new()
-	lamp.position = Vector3(0.6, 1.8, -1.6)
-	lamp.omni_range = 4.0
-	lamp.light_energy = 1.8
-	preview_avatar.add_child(lamp)
+	_show_character()
 
 func _choose(value: bool) -> void:
 	female = value
@@ -759,15 +821,8 @@ func _input(event: InputEvent) -> void:
 # ---- every frame ----
 func _process(delta: float) -> void:
 	if not playing:
-		if preview_avatar:
-			var base: float = forest.height(0, 8)
-			preview_avatar.position = Vector3(0, base, 8)
-			preview_avatar.rotation.y = PI + sin(Time.get_ticks_msec() * 0.001) * 0.6
-			cam.position = Vector3(-0.9, base + 1.3, 10.8)
-			cam.rotation = Vector3(-0.1, 0, 0)
-		else:
-			cam.position = Vector3(6, 5.0, 13)
-			cam.rotation = Vector3(-0.25, 0.55, 0)
+		if preview_avatar and lobby.visible:
+			preview_avatar.rotation.y = PI + sin(Time.get_ticks_msec() * 0.0008) * 0.5
 		return
 	delta = minf(delta, 0.05)
 	if solo:
@@ -851,7 +906,10 @@ func _draw_hud(phase: String, seeker: bool) -> void:
 		"lobby":
 			role_label.text = "Room " + room
 			left_label.text = "Players: %d" % players.size()
-			hint.text = "Waiting for players. The host starts with 2 or more."
+			var names: Array = []
+			for id in players:
+				names.append(str(players[id].get("name", "Player")))
+			hint.text = "In the room: " + ", ".join(names) + "\nThe host starts with 2 or more."
 		"hide":
 			big.text = str(int(ceil(left)))
 			hint.text = "You are the SEEKER. Eyes closed, keep counting!" if seeker else "You are a HIDER. Find a hiding place!"
@@ -859,9 +917,7 @@ func _draw_hud(phase: String, seeker: bool) -> void:
 			if t - hide_time < 2.0:
 				big.text = "GO!" if seeker else "HIDE!"
 			if seeker:
-				for id in hiders:
-					if Vector2(players[id].x, players[id].z).distance_to(pos) < 8.0:
-						hint.text = "Someone is close..."
+				hint.text = ""
 			elif out:
 				hint.text = "You were found. Watch the others."
 			elif safe:

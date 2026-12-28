@@ -138,6 +138,23 @@ func shots() -> void:
 	game.leave()
 	game._close()
 	game.set_process(false)
+	var spot := Vector3(0, game.forest.height(0, 8), 8)
+	var people: Array = []
+	for i in 3:
+		var c = game.Character.build(i == 1)
+		c.position = spot + Vector3(i * 0.8 - 0.8, 0, 0)
+		c.rotation.y = PI
+		if i == 2:
+			game.Character.animate(c, 1.0, 0.2)
+			c.rotation.y = PI / 2
+		game.add_child(c)
+		people.append(c)
+	look(spot + Vector3(0, 1.3, 2.7), spot + Vector3(0, 0.9, 0))
+	await shot("90_people")
+	look(spot + Vector3(-0.4, 1.62, 1.0), spot + Vector3(-0.4, 1.58, 0))
+	await shot("91_faces")
+	for c in people:
+		c.queue_free()
 	var f = game.forest
 	look(Vector3(2, 46, 34), Vector3(0, 0, 0))
 	await shot("8_whole_map")

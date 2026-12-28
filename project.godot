@@ -3,7 +3,9 @@ config_version=5
 [application]
 config/name="Forest Hide and Seek"
 run/main_scene="res://main.tscn"
-config/icon="res://icon.svg"
+config/icon="res://logo.png"
+boot_splash/image="res://logo.png"
+boot_splash/bg_color=Color(0.545, 0.867, 0.231, 1)
 config/features=PackedStringArray("4.3", "Mobile")
 
 [display]
