@@ -1,0 +1,6 @@
+{
+  "api_key": "PASTE_FIREBASE_WEB_API_KEY",
+  "database_url": "PASTE_REALTIME_DATABASE_URL",
+  "client_id": "PASTE_OAUTH_CLIENT_ID",
+  "client_secret": "PASTE_OAUTH_CLIENT_SECRET"
+}

@@ -1,0 +1,21 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: barichello/godot-ci:4.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          mkdir -p "$HOME/.local/share" "$HOME/.config"
+          cp -r /root/.local/share/godot "$HOME/.local/share/"
+          cp -r /root/.config/godot "$HOME/.config/"
+          mkdir -p build
+          godot --headless --import || true
+          godot --headless --export-debug "Android" build/hide_seek.apk
+          test -f build/hide_seek.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hide-and-seek-apk
+          path: build/hide_seek.apk

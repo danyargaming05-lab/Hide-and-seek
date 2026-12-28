@@ -1,0 +1,17 @@
+{
+  "rules": {
+    "rooms": {
+      "$room": {
+        ".read": "auth != null && auth.token.firebase.sign_in_provider === 'google.com'",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider === 'google.com' && !data.exists()",
+        "state": { ".write": "auth != null && auth.token.firebase.sign_in_provider === 'google.com'" },
+        "players": {
+          "$uid": {
+            ".write": "auth != null && auth.token.firebase.sign_in_provider === 'google.com' && auth.uid === $uid",
+            "found": { ".write": "auth != null && auth.token.firebase.sign_in_provider === 'google.com'" }
+          }
+        }
+      }
+    }
+  }
+}
