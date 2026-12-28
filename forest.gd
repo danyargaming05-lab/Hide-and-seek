@@ -376,17 +376,6 @@ func ball(radius: float, mat: Material) -> MeshInstance3D:
 	mi.material_override = mat
 	return mi
 
-func _lamp(pos: Vector3, color: Color, size: float, reach: float) -> void:
-	var b := ball(size, glow(color, 5.0))
-	b.position = pos
-	add_child(b)
-	var l := OmniLight3D.new()
-	l.position = pos + Vector3(0, 0.3, 0)
-	l.light_color = color
-	l.light_energy = 2.5
-	l.omni_range = reach
-	add_child(l)
-
 func world_pbr(dark: Color, light: Color, freq: float, rough: float, bump: float, scale: Vector3) -> StandardMaterial3D:
 	var m := pbr(dark, light, freq, rough, bump, scale)
 	m.uv1_triplanar = true
