@@ -114,6 +114,17 @@ func shots() -> void:
 	await shot("2_rules")
 	game.character_menu()
 	await shot("3_character")
+	game._choose(true)
+	await shot("30_woman")
+	var view: Camera3D = game.stage.get_camera_3d()
+	view.position = Vector3(0, 1.48, 1.3)
+	view.rotation.x = 0.0
+	await shot("31_woman_face")
+	game._choose(false)
+	view.position.y = 1.62
+	await shot("32_man_face")
+	view.position = Vector3(0, 1.15, 3.6)
+	view.rotation.x = -0.07
 	game.start_solo(false)
 	await wait(4.0)
 	await shot("4_countdown_hider")

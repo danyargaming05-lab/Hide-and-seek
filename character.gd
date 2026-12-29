@@ -95,7 +95,7 @@ static func build(female: bool) -> Node3D:
 		"skin": [Color(0.78, 0.57, 0.45), 0.55, 0.06],
 		"shirt": [Color(0.62, 0.12, 0.18) if female else Color(0.12, 0.27, 0.5), 0.9, 0.22],
 		"trousers": [Color(0.13, 0.15, 0.2) if female else Color(0.27, 0.23, 0.17), 0.9, 0.25],
-		"shoes": [Color(0.17, 0.1, 0.06), 0.45, 0.1],
+		"shoes": [Color(0.035, 0.035, 0.04), 0.3, 0.05],
 		"hair": [Color(0.16, 0.08, 0.045), 0.45, 0.55],
 		"eyewhite": [Color(0.86, 0.84, 0.82), 0.15, 0.0],
 		"iris": [Color(0.23, 0.33, 0.1), 0.1, 0.2],
